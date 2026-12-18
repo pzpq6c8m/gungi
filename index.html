@@ -20,6 +20,9 @@
   .cell.enemyMove::after { content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%;
     background: rgba(52,152,219,.65); }
   .cell.enemySelected { outline: 3px solid #3498db; outline-offset: -3px; }
+  .cell.previewMove::after { content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%;
+    background: rgba(46,204,113,.7); }
+  .cell.previewCell { outline: 3px solid #2ecc71; outline-offset: -3px; }
   .piece { position: relative; width: 86%; height: 86%; border-radius: 50%; display: flex; flex-direction: column;
     align-items: center; justify-content: center; font-weight: bold; line-height: 1.05;
     box-shadow: 0 2px 3px rgba(0,0,0,.4); pointer-events: none; }
@@ -153,6 +156,7 @@ const MAX_TIER = 3;
 // board: 81マス、各マスは駒の配列（下から上）。駒 = {t: 種類, p: 0白/1黒}
 let board, hands, turn, phase, draftDone, selected, selectedHand, legalCache, gameOver, cpuPlayer;
 let enemyView = -1;
+let previewMove = null;
 
 const idx = (x, y) => y * 9 + x;
 const inBoard = (x, y) => x >= 0 && x < 9 && y >= 0 && y < 9;
@@ -360,16 +364,25 @@ function cpuChoose() {
 function setStatus(t) { document.getElementById('status').textContent = t; }
 
 function render() {
+  const savedBoard = board, savedHands = hands;
+  if (previewMove) {
+    const ns = applyMove(currentState(), previewMove);
+    board = ns.board; hands = ns.hands;
+  }
   const el = document.getElementById('board');
   el.innerHTML = '';
   const moveTargets = new Map();
-  if (selected >= 0 && (phase === 'play' || phase === 'lesson'))
+  if (!previewMove && selected >= 0 && (phase === 'play' || phase === 'lesson'))
     for (const to of reachable(selected))
       if (landingKinds(selected, to).length) moveTargets.set(to, true);
   const enemyTargets = new Map();
-  if (enemyView >= 0 && board[enemyView].length)
+  if (!previewMove && enemyView >= 0 && board[enemyView].length)
     for (const to of reachable(enemyView))
       if (landingKinds(enemyView, to).length) enemyTargets.set(to, true);
+  const previewTargets = new Map();
+  if (previewMove && board[previewMove.to].length)
+    for (const to of reachable(previewMove.to))
+      if (landingKinds(previewMove.to, to).length) previewTargets.set(to, true);
   for (let i = 0; i < 81; i++) {
     const y = (i / 9) | 0;
     const cell = document.createElement('div');
@@ -378,7 +391,9 @@ function render() {
       + (i === selected ? ' selected' : '')
       + (i === enemyView ? ' enemySelected' : '')
       + (moveTargets.has(i) ? ' move' : '')
-      + (enemyTargets.has(i) ? ' enemyMove' : '');
+      + (enemyTargets.has(i) ? ' enemyMove' : '')
+      + (previewMove && i === previewMove.to ? ' previewCell' : '')
+      + (previewTargets.has(i) ? ' previewMove' : '');
     if (board[i].length) {
       const piece = topPiece(i);
       const div = document.createElement('div');
@@ -410,12 +425,13 @@ function render() {
     if (hands[p].length === 0) row.innerHTML += 'なし';
   }
   document.getElementById('doneBtn').style.display = phase === 'draft' ? '' : 'none';
+  board = savedBoard; hands = savedHands;
 }
 
 function currentState() { return { board, hands }; }
 
 function endTurn() {
-  selected = -1; selectedHand = null;
+  selected = -1; selectedHand = null; previewMove = null; enemyView = -1;
   document.getElementById('choice').innerHTML = '';
   turn = 1 - turn;
   // 詰み判定
@@ -479,6 +495,15 @@ function onHand(p, t) {
   render();
 }
 
+function setPreview(move) {
+  previewMove = move;
+  enemyView = -1;
+  document.getElementById('choice').innerHTML = '';
+  const tier = board[move.to].length + (move.kind === 'drop' || move.action === 'stack' ? 1 : 0);
+  setStatus('そこに置くと' + tier + '段。緑丸が次に動ける場所。もう一度タップで確定');
+  render();
+}
+
 function viewEnemy(i) {
   enemyView = enemyView === i ? -1 : i;
   if (enemyView >= 0) {
@@ -500,6 +525,12 @@ function onCell(i) {
     lessonOnCell(i); return;
   }
   if (gameOver) return;
+  if (previewMove) {
+    const mv = previewMove;
+    previewMove = null;
+    if (i === mv.to) { doMove(mv); return; }
+    render();
+  }
   if (board[i].length && topPiece(i).p !== turn && selected < 0 && !selectedHand) {
     viewEnemy(i); return;
   }
@@ -509,7 +540,7 @@ function onCell(i) {
   if (selectedHand) {
     const move = genMoves(currentState(), turn)
       .find(m => m.kind === 'drop' && m.t === selectedHand && m.to === i);
-    if (move) { doMove(move); return; }
+    if (move) { setPreview(move); return; }
     setStatus('そこには置けません（最前線の駒より前には出せません）');
     return;
   }
@@ -517,14 +548,18 @@ function onCell(i) {
     const kinds = landingKinds(selected, i);
     if (reachable(selected).includes(i) && kinds.length) {
       if (kinds.length === 1) {
-        doMove({ kind: 'move', p: turn, from: selected, to: i, action: kinds[0] });
+        const mv = { kind: 'move', p: turn, from: selected, to: i, action: kinds[0] };
+        if (kinds[0] === 'stack') setPreview(mv); else doMove(mv);
       } else {
         const choice = document.getElementById('choice');
         choice.innerHTML = '';
         for (const action of kinds) {
           const b = document.createElement('button');
           b.textContent = action === 'capture' ? '取る' : 'ツケる';
-          b.onclick = () => doMove({ kind: 'move', p: turn, from: selected, to: i, action });
+          b.onclick = () => {
+            const mv = { kind: 'move', p: turn, from: selected, to: i, action };
+            if (action === 'stack') setPreview(mv); else doMove(mv);
+          };
           choice.appendChild(b);
         }
         setStatus('取るか、ツケるか選んでください');
@@ -540,23 +575,32 @@ function onCell(i) {
 }
 
 function lessonOnCell(i) {
+  if (previewMove) {
+    const mv = previewMove;
+    previewMove = null;
+    if (i === mv.to) { lessonTryMove(mv); return; }
+    render();
+  }
   if (selectedHand) {
-    lessonTryMove({ kind: 'drop', p: 0, t: selectedHand, to: i });
+    setPreview({ kind: 'drop', p: 0, t: selectedHand, to: i });
     return;
   }
   if (selected >= 0 && i !== selected) {
     const kinds = landingKinds(selected, i);
     if (reachable(selected).includes(i) && kinds.length) {
       if (kinds.length === 1) {
-        lessonTryMove({ kind: 'move', p: 0, from: selected, to: i, action: kinds[0] });
+        const mv = { kind: 'move', p: 0, from: selected, to: i, action: kinds[0] };
+        if (kinds[0] === 'stack') setPreview(mv); else lessonTryMove(mv);
       } else {
         const choice = document.getElementById('choice');
         choice.innerHTML = '';
         for (const action of kinds) {
           const b = document.createElement('button');
           b.textContent = action === 'capture' ? '取る' : 'ツケる';
-          b.onclick = () =>
-            lessonTryMove({ kind: 'move', p: 0, from: selected, to: i, action });
+          b.onclick = () => {
+            const mv = { kind: 'move', p: 0, from: selected, to: i, action };
+            if (action === 'stack') setPreview(mv); else lessonTryMove(mv);
+          };
           choice.appendChild(b);
         }
         setStatus('取るか、ツケるか選んでください');
@@ -638,7 +682,7 @@ function startGame() {
   board = Array.from({ length: 81 }, () => []);
   hands = [0, 1].map(() => { const h = []; for (const t of TYPES) for (let k = 0; k < PIECES[t].n; k++) h.push(t); return h; });
   turn = 0; phase = 'play'; draftDone = [false, false];
-  selected = -1; selectedHand = null; gameOver = false;
+  selected = -1; selectedHand = null; gameOver = false; previewMove = null; enemyView = -1;
   const mode = document.getElementById('mode').value;
   cpuPlayer = mode === 'cpu' ? 1 : mode === 'cpuBlack' ? 0 : null;
   const setup = document.getElementById('setupMode').value;
