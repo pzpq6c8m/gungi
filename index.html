@@ -115,11 +115,12 @@
 持ち駒（新）は手駒をタップしてから置く場所をタップ。帥を取るか詰ませれば勝ちです。</small>
 
 <script>
-window.addEventListener('error', e => {
-  const st = document.getElementById('status');
-  if (st) st.textContent = 'エラー: ' + e.message;
-});
-'use strict';
+window.onerror = function (msg) {
+  var st = document.getElementById('status');
+  if (st) st.textContent = 'エラー: ' + msg;
+};
+</script>
+<script>
 // 駒定義: moves は [横, 前方向, 距離]（距離 9 = 盤端まで）。jumps は飛び越え着地点 [横, 前方向]
 const PIECES = {
   '帥': { n: 1, v: 1000, moves: [[0,1,1],[1,1,1],[1,0,1],[1,-1,1],[0,-1,1],[-1,-1,1],[-1,0,1],[-1,1,1]] },
@@ -150,8 +151,8 @@ const fwd = p => p === 0 ? -1 : 1; // 白は下から上へ
 
 function cloneState() {
   return {
-    board: board.map(c => c.map(pc => ({ ...pc }))),
-    hands: [ [...hands[0]], [...hands[1]] ],
+    board: board.map(c => c.map(pc => ({ t: pc.t, p: pc.p }))),
+    hands: [ hands[0].slice(), hands[1].slice() ],
   };
 }
 function withState(state, fn) {
@@ -193,7 +194,7 @@ function reachable(i) {
       if (!blocked) out.add(idx(cx, cy));
     }
   }
-  return [...out];
+  return Array.from(out);
 }
 
 // 着地の種類: 'move' 空き / 'stack' ツケ / 'capture' 取る / null 不可
@@ -230,7 +231,7 @@ function applyMove(state, move) {
         // 謀の寝返り: ツケた塔の相手駒すべてと同種の持ち駒を交換できる場合のみ
         if (piece.t === '謀' && move.action === 'stack') {
           const enemies = board[move.to].filter(pc => pc.p !== piece.p);
-          const handCopy = [...hands[piece.p]];
+          const handCopy = hands[piece.p].slice();
           let ok = enemies.length > 0;
           for (const e of enemies) {
             const hi = handCopy.indexOf(e.t);
@@ -347,7 +348,6 @@ function cpuChoose() {
 </script>
 <script>
 function setStatus(t) { document.getElementById('status').textContent = t; }
-setStatus('読み込み中…（盤面準備）');
 
 function render() {
   const el = document.getElementById('board');
@@ -369,8 +369,8 @@ function render() {
       div.className = 'piece ' + (piece.p === 0 ? 'white' : 'black')
         + (piece.p === 1 ? ' enemyTop' : '');
       const stackText = board[i].map(pc => pc.t).join('・');
-      div.innerHTML = `<span class="kanji">${piece.t}</span>`
-        + (board[i].length > 1 ? `<span class="stack">${stackText}</span>` : '');
+      div.innerHTML = '<span class="kanji">' + piece.t + '</span>'
+        + (board[i].length > 1 ? '<span class="stack">' + stackText + '</span>' : '');
       cell.appendChild(div);
     }
     cell.onclick = () => onCell(i);
@@ -385,7 +385,7 @@ function render() {
       if (!counts[t]) continue;
       const b = document.createElement('button');
       b.className = 'hand' + (selectedHand === t && turn === p ? ' selected' : '');
-      b.textContent = `${t}×${counts[t]}`;
+      b.textContent = t + '×' + counts[t];
       b.onclick = () => onHand(p, t);
       row.appendChild(b);
     }
@@ -403,11 +403,11 @@ function endTurn() {
   // 詰み判定
   if (legalMoves(currentState(), turn).length === 0) {
     gameOver = true;
-    setStatus(`${turn === 0 ? '白' : '黒'}は詰み。${turn === 0 ? '黒' : '白'}の勝ち`);
+    setStatus((turn === 0 ? '白' : '黒') + 'は詰み。' + (turn === 0 ? '黒' : '白') + 'の勝ち');
     render();
     return;
   }
-  setStatus(`${turn === 0 ? '白' : '黒'}の番です`);
+  setStatus((turn === 0 ? '白' : '黒') + 'の番です');
   render();
   if (cpuPlayer === turn && !gameOver) setTimeout(cpuTurn, 350);
 }
@@ -420,7 +420,7 @@ function cpuTurn() {
   board = ns.board; hands = ns.hands;
   if (marshalIndex(currentState(), 1 - cpuPlayer) < 0) {
     gameOver = true;
-    setStatus(`帥を取られた。${cpuPlayer === 0 ? '白' : '黒'}の勝ち`);
+    setStatus('帥を取られた。' + (cpuPlayer === 0 ? '白' : '黒') + 'の勝ち');
     render();
     return;
   }
@@ -432,7 +432,7 @@ function doMove(move) {
   board = ns.board; hands = ns.hands;
   if (marshalIndex(currentState(), 1 - move.p) < 0) {
     gameOver = true;
-    setStatus(`帥を取った。${move.p === 0 ? '白' : '黒'}の勝ち`);
+    setStatus('帥を取った。' + (move.p === 0 ? '白' : '黒') + 'の勝ち');
     render();
     return;
   }
@@ -444,20 +444,20 @@ function onHand(p, t) {
     if (p !== 0) return;
     selectedHand = selectedHand === t ? null : t;
     selected = -1;
-    setStatus(selectedHand ? `${t}を置く場所をタップ` : '白の番です');
+    setStatus(selectedHand ? t + 'を置く場所をタップ' : '白の番です');
     render();
     return;
   }
   if (gameOver || p !== turn || cpuPlayer === turn) return;
   if (phase === 'draft') {
     selectedHand = selectedHand === t ? null : t;
-    setStatus(`${t}を置く場所（自陣3段以内）をタップ`);
+    setStatus(t + 'を置く場所（自陣3段以内）をタップ');
     render();
     return;
   }
   selectedHand = selectedHand === t ? null : t;
   selected = -1;
-  setStatus(selectedHand ? `${t}（新）を置く場所をタップ` : `${turn === 0 ? '白' : '黒'}の番です`);
+  setStatus(selectedHand ? t + '（新）を置く場所をタップ' : (turn === 0 ? '白' : '黒') + 'の番です');
   render();
 }
 
@@ -559,14 +559,13 @@ function draftAdvance() {
   turn = 1 - turn;
   if (draftDone[0] && draftDone[1]) { startPlay(); return; }
   if (draftDone[turn]) turn = 1 - turn;
-  setStatus(`${turn === 0 ? '白' : '黒'}の配置（帥から置くのが正式ルール）`);
+  setStatus((turn === 0 ? '白' : '黒') + 'の配置（帥から置くのが正式ルール）');
   render();
 }
 
 function startPlay() {
   phase = 'play';
   turn = 0;
-  setStatus('読み込み中…（合法手計算）');
   selected = -1; selectedHand = null;
   if (legalMoves(currentState(), turn).length === 0) {
     gameOver = true;
@@ -596,7 +595,7 @@ function presetFormation(p) {
 
 function startGame() {
   board = Array.from({ length: 81 }, () => []);
-  hands = [0, 1].map(() => TYPES.flatMap(t => Array(PIECES[t].n).fill(t)));
+  hands = [0, 1].map(() => { const h = []; for (const t of TYPES) for (let k = 0; k < PIECES[t].n; k++) h.push(t); return h; });
   turn = 0; phase = 'play'; draftDone = [false, false];
   selected = -1; selectedHand = null; gameOver = false;
   const mode = document.getElementById('mode').value;
@@ -632,7 +631,7 @@ document.getElementById('doneBtn').onclick = () => {
 document.getElementById('resignBtn').onclick = () => {
   if (gameOver) return;
   gameOver = true;
-  setStatus(`${turn === 0 ? '白' : '黒'}の投了。${turn === 0 ? '黒' : '白'}の勝ち`);
+  setStatus((turn === 0 ? '白' : '黒') + 'の投了。' + (turn === 0 ? '黒' : '白') + 'の勝ち');
   render();
 };
 
@@ -683,7 +682,7 @@ function renderTutorial() {
     mini.appendChild(cell);
   }
   document.getElementById('tutPieceText').textContent =
-    PIECE_TEXT[tutPiece] + `（${tutTier}段の移動先を表示中）`;
+    PIECE_TEXT[tutPiece] + '（' + tutTier + '段の移動先を表示中）';
 }
 document.querySelectorAll('#tutorial [data-tier]').forEach(b => {
   b.onclick = () => { tutTier = parseInt(b.dataset.tier, 10); renderTutorial(); };
@@ -757,13 +756,13 @@ function startLesson(i) {
   LESSONS[i].setup(board, hands);
   document.getElementById('lesson').style.display = 'block';
   document.getElementById('lessonTitle').textContent =
-    `${LESSONS[i].title}（${i + 1} / ${LESSONS.length}）`;
+    LESSONS[i].title + '（' + (i + 1) + ' / ' + LESSONS.length + '）';
   document.getElementById('lessonText').textContent = LESSONS[i].text;
   document.getElementById('lessonNext').style.display = 'none';
   document.getElementById('choice').innerHTML = '';
   setStatus('白の番です');
   render();
-  document.getElementById('lesson').scrollIntoView({ block: 'start' });
+  document.getElementById('lesson').scrollIntoView();
 }
 
 function lessonExpected() { return LESSONS[lessonIndex].steps[lessonStep]; }
@@ -818,7 +817,6 @@ document.getElementById('lessonExit').onclick = () => {
   startGame();
 };
 
-setStatus('読み込み中…（開始）');
 startGame();
 </script>
 </body>
