@@ -17,14 +17,23 @@
   .cell.selected { outline: 3px solid #e94560; outline-offset: -3px; }
   .cell.move::after { content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%;
     background: rgba(233,69,96,.55); }
-  .piece { width: 86%; height: 86%; border-radius: 50%; display: flex; flex-direction: column;
+  .cell.enemyMove::after { content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%;
+    background: rgba(52,152,219,.65); }
+  .cell.enemySelected { outline: 3px solid #3498db; outline-offset: -3px; }
+  .piece { position: relative; width: 86%; height: 86%; border-radius: 50%; display: flex; flex-direction: column;
     align-items: center; justify-content: center; font-weight: bold; line-height: 1.05;
     box-shadow: 0 2px 3px rgba(0,0,0,.4); pointer-events: none; }
   .piece.white { background: #fffdf5; color: #111; border: 3px solid #333; }
   .piece.black { background: #111; color: #fff; border: 3px solid #000; }
   .piece .kanji { font-size: clamp(17px, 5vw, 27px); }
-  .piece .stack { font-size: 10px; opacity: .75; }
+  .piece .stack { font-size: 11px; font-weight: bold; opacity: .9; }
+  .piece.tier2 { box-shadow: 3px 3px 0 rgba(0,0,0,.45), 0 2px 3px rgba(0,0,0,.4); }
+  .piece.tier3 { box-shadow: 3px 3px 0 rgba(0,0,0,.45), 6px 6px 0 rgba(0,0,0,.3), 0 2px 3px rgba(0,0,0,.4); }
+  .piece .tierBadge { position: absolute; top: -4px; right: -4px; background: #e94560; color: #fff;
+    border-radius: 50%; width: 20px; height: 20px; font-size: 12px; font-weight: bold;
+    display: flex; align-items: center; justify-content: center; border: 2px solid #fff; }
   .piece.enemyTop { transform: rotate(180deg); }
+  .piece.enemyTop .tierBadge { transform: rotate(180deg); }
   button, select { font-size: 15px; padding: 9px 12px; border-radius: 8px; border: none; margin: 3px; min-height: 44px; }
   button { background: #e94560; color: #fff; cursor: pointer; }
   button.sub { background: #444; }
@@ -143,6 +152,7 @@ const MAX_TIER = 3;
 
 // board: 81マス、各マスは駒の配列（下から上）。駒 = {t: 種類, p: 0白/1黒}
 let board, hands, turn, phase, draftDone, selected, selectedHand, legalCache, gameOver, cpuPlayer;
+let enemyView = -1;
 
 const idx = (x, y) => y * 9 + x;
 const inBoard = (x, y) => x >= 0 && x < 9 && y >= 0 && y < 9;
@@ -356,21 +366,29 @@ function render() {
   if (selected >= 0 && (phase === 'play' || phase === 'lesson'))
     for (const to of reachable(selected))
       if (landingKinds(selected, to).length) moveTargets.set(to, true);
+  const enemyTargets = new Map();
+  if (enemyView >= 0 && board[enemyView].length)
+    for (const to of reachable(enemyView))
+      if (landingKinds(enemyView, to).length) enemyTargets.set(to, true);
   for (let i = 0; i < 81; i++) {
     const y = (i / 9) | 0;
     const cell = document.createElement('div');
     cell.className = 'cell'
       + (y >= 6 ? ' territory0' : y <= 2 ? ' territory1' : '')
       + (i === selected ? ' selected' : '')
-      + (moveTargets.has(i) ? ' move' : '');
+      + (i === enemyView ? ' enemySelected' : '')
+      + (moveTargets.has(i) ? ' move' : '')
+      + (enemyTargets.has(i) ? ' enemyMove' : '');
     if (board[i].length) {
       const piece = topPiece(i);
       const div = document.createElement('div');
       div.className = 'piece ' + (piece.p === 0 ? 'white' : 'black')
+        + (board[i].length > 1 ? ' tier' + board[i].length : '')
         + (piece.p === 1 ? ' enemyTop' : '');
       const stackText = board[i].map(pc => pc.t).join('・');
       div.innerHTML = '<span class="kanji">' + piece.t + '</span>'
-        + (board[i].length > 1 ? '<span class="stack">' + stackText + '</span>' : '');
+        + (board[i].length > 1 ? '<span class="stack">' + stackText + '</span>'
+           + '<span class="tierBadge">' + board[i].length + '</span>' : '');
       cell.appendChild(div);
     }
     cell.onclick = () => onCell(i);
@@ -461,9 +479,32 @@ function onHand(p, t) {
   render();
 }
 
+function viewEnemy(i) {
+  enemyView = enemyView === i ? -1 : i;
+  if (enemyView >= 0) {
+    const pc = topPiece(i);
+    const stackText = board[i].map(x => x.t).join('・');
+    setStatus((pc.p === 0 ? '白' : '黒') + 'の' + pc.t
+      + (board[i].length > 1 ? '（' + board[i].length + '段：' + stackText + '）' : '')
+      + 'の動ける場所（青丸）');
+  }
+  render();
+}
+
 function onCell(i) {
-  if (phase === 'lesson') { lessonOnCell(i); return; }
-  if (gameOver || cpuPlayer === turn) return;
+  if (phase === 'lesson') {
+    if (selected < 0 && !selectedHand && board[i].length && topPiece(i).p === 1) {
+      viewEnemy(i); return;
+    }
+    enemyView = -1;
+    lessonOnCell(i); return;
+  }
+  if (gameOver) return;
+  if (board[i].length && topPiece(i).p !== turn && selected < 0 && !selectedHand) {
+    viewEnemy(i); return;
+  }
+  enemyView = -1;
+  if (cpuPlayer === turn) { render(); return; }
   if (phase === 'draft') { draftPlace(i); return; }
   if (selectedHand) {
     const move = genMoves(currentState(), turn)
