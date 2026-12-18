@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>軍儀（試作）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; margin: 0; padding: 12px; background: #1a1a2e; color: #eee; text-align: center; }
+  h1 { font-size: 22px; margin: 4px 0 8px; }
+  #board { display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); gap: 2px; width: min(96vw, 540px); height: min(96vw, 540px);
+    margin: 10px auto; background: #8a6d3b; padding: 6px; border-radius: 8px; }
+  .cell { aspect-ratio: 1; background: #e8cf9f; border-radius: 4px; cursor: pointer; position: relative;
+    display: flex; align-items: center; justify-content: center; }
+  .cell.territory0 { background: #dcc08a; }
+  .cell.territory1 { background: #f0dcb2; }
+  .cell.selected { outline: 3px solid #e94560; outline-offset: -3px; }
+  .cell.move::after { content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%;
+    background: rgba(233,69,96,.55); }
+  .piece { width: 86%; height: 86%; border-radius: 50%; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; font-weight: bold; line-height: 1.05;
+    box-shadow: 0 2px 3px rgba(0,0,0,.4); pointer-events: none; }
+  .piece.white { background: #fffdf5; color: #111; border: 3px solid #333; }
+  .piece.black { background: #111; color: #fff; border: 3px solid #000; }
+  .piece .kanji { font-size: clamp(17px, 5vw, 27px); }
+  .piece .stack { font-size: 10px; opacity: .75; }
+  .piece.enemyTop { transform: rotate(180deg); }
+  button, select { font-size: 15px; padding: 9px 12px; border-radius: 8px; border: none; margin: 3px; min-height: 44px; }
+  button { background: #e94560; color: #fff; cursor: pointer; }
+  button.sub { background: #444; }
+  button.hand { background: #2e4a62; min-width: 48px; }
+  button.hand.selected { background: #e94560; }
+  #status { min-height: 26px; font-size: 16px; margin: 6px 0; }
+  .handRow { margin: 4px 0; font-size: 14px; }
+  small { color: #aaa; }
+  #tutorial { display: none; max-width: 560px; margin: 12px auto; background: #23233d;
+    border-radius: 10px; padding: 14px; text-align: left; line-height: 1.65; }
+  #tutorial h2 { font-size: 18px; margin: 12px 0 4px; }
+  #tutorial h2:first-child { margin-top: 0; }
+  #miniBoard { display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); gap: 2px;
+    width: min(88vw, 380px); height: min(88vw, 380px); margin: 8px auto; background: #8a6d3b; padding: 5px; border-radius: 8px; }
+  .miniCell { aspect-ratio: 1; background: #e8cf9f; border-radius: 3px; position: relative;
+    display: flex; align-items: center; justify-content: center; font-weight: bold; color: #222; }
+  .miniCell.reach::after { content: ""; position: absolute; width: 34%; height: 34%;
+    border-radius: 50%; background: rgba(233,69,96,.6); }
+  .miniCell.center { background: #f7f3e8; outline: 2px solid #e94560; outline-offset: -2px; }
+  .tutBtns { text-align: center; }
+</style>
+</head>
+<body>
+<h1>軍儀（試作）</h1>
+<div>
+  <select id="mode">
+    <option value="cpu" selected>CPU戦（自分は白）</option>
+    <option value="cpuBlack">CPU戦（自分は黒）</option>
+    <option value="local">ローカル対戦</option>
+  </select>
+  <select id="setupMode">
+    <option value="preset" selected>おまかせ配置</option>
+    <option value="draft">配置ドラフト</option>
+  </select>
+  <button id="startBtn">対局開始</button>
+  <button id="doneBtn" class="sub" style="display:none">済み（配置終了）</button>
+  <button id="resignBtn" class="sub">投了</button>
+  <button id="tutBtn" class="sub">ルール説明</button>
+  <button id="lessonBtn">チュートリアル</button>
+</div>
+<div id="lesson" style="display:none;max-width:560px;margin:10px auto;background:#23233d;border-radius:10px;padding:14px;line-height:1.65">
+  <div id="lessonTitle" style="font-weight:bold;font-size:17px"></div>
+  <div id="lessonText"></div>
+  <div>
+    <button id="lessonHint" class="sub">ヒント</button>
+    <button id="lessonNext" style="display:none">次のレッスンへ</button>
+    <button id="lessonExit" class="sub">チュートリアル終了</button>
+  </div>
+</div>
+<div id="status"></div>
+<div class="handRow" id="hand1"></div>
+<div id="board">読み込み中…</div>
+<div class="handRow" id="hand0"></div>
+<div id="choice"></div>
+<div id="tutorial">
+  <h2>軍儀の目的</h2>
+  <p>9×9の盤で、相手の<b>帥（スイ）</b>を取るか、詰ませれば勝ちです。
+  自分の番に帥が取られるのを避ける手が1つもなければ、その時点で詰みです。
+  取った駒は盤に戻りません（将棋と違うところ）。</p>
+  <h2>駒の動き</h2>
+  <p>駒を選ぶと、1段のときの移動先が赤丸で出ます。白は下から上へ進む向きです。</p>
+  <div class="tutBtns" id="tutPieces"></div>
+  <div class="tutBtns">
+    <button class="sub" data-tier="1">1段</button>
+    <button class="sub" data-tier="2">2段</button>
+    <button class="sub" data-tier="3">3段</button>
+  </div>
+  <div id="miniBoard"></div>
+  <p id="tutPieceText"></p>
+  <h2>ツケ（重ねる）</h2>
+  <p>駒は自分の駒の上にも相手の駒の上にも重ねられます（最大3段）。
+  一番上の駒だけが動けて、段が上がるほど移動範囲が広がります。
+  ただし、<b>自分の段より高い塔は取れませんし、ツケもできません</b>。帥の上には何も置けません。</p>
+  <h2>取る</h2>
+  <p>相手の駒のマスへ動くとき、「取る」か「ツケる」かを選べます。
+  塔を取ると、中の相手の駒は全部消えて、自分の駒だけが残ります。</p>
+  <h2>新（アラタ）</h2>
+  <p>初期配置で置かなかった駒は持ち駒になり、自分の番に駒を動かす代わりに盤へ出せます。
+  出せるのは、自分の最前線の駒の段まで。空きマスか、自分の駒の上（ツケ）に置けます。</p>
+  <h2>特殊駒</h2>
+  <p><b>砲・弓・筒</b>は前へ飛び越えて着地します。飛び越える塔が自分の段より高いと遮られます。
+  <b>謀</b>は相手の塔にツケたとき、塔の中の相手駒すべてと同種の持ち駒があれば、全部自分の駒に寝返らせます。</p>
+  <h2>初期配置</h2>
+  <p>正式ルールでは、帥から交互に自陣3段以内へ好きに配置し、置きたくなくなったら「済み」を宣言します。
+  置かなかった駒が持ち駒になります。この試作では「おまかせ配置」も選べます。</p>
+</div>
+<small>駒をタップすると移動先が出ます。相手の駒の上では「取る／ツケる」を選べます。
+持ち駒（新）は手駒をタップしてから置く場所をタップ。帥を取るか詰ませれば勝ちです。</small>
+
+<script>
+window.addEventListener('error', e => {
+  const st = document.getElementById('status');
+  if (st) st.textContent = 'エラー: ' + e.message;
+});
+'use strict';
+// 駒定義: moves は [横, 前方向, 距離]（距離 9 = 盤端まで）。jumps は飛び越え着地点 [横, 前方向]
+const PIECES = {
+  '帥': { n: 1, v: 1000, moves: [[0,1,1],[1,1,1],[1,0,1],[1,-1,1],[0,-1,1],[-1,-1,1],[-1,0,1],[-1,1,1]] },
+  '大': { n: 1, v: 14, moves: [[0,1,9],[1,0,9],[0,-1,9],[-1,0,9],[1,1,1],[1,-1,1],[-1,-1,1],[-1,1,1]] },
+  '中': { n: 1, v: 13, moves: [[1,1,9],[1,-1,9],[-1,-1,9],[-1,1,9],[0,1,1],[1,0,1],[0,-1,1],[-1,0,1]] },
+  '小': { n: 2, v: 7, moves: [[0,1,1],[1,1,1],[-1,1,1],[1,0,1],[-1,0,1],[0,-1,1]] },
+  '侍': { n: 2, v: 6, moves: [[0,1,1],[1,1,1],[-1,1,1],[0,-1,1]] },
+  '槍': { n: 3, v: 6, moves: [[0,1,2],[1,1,1],[-1,1,1],[0,-1,1]] },
+  '馬': { n: 2, v: 7, moves: [[0,1,2],[0,-1,2],[1,0,1],[-1,0,1]] },
+  '忍': { n: 2, v: 7, moves: [[1,1,2],[1,-1,2],[-1,-1,2],[-1,1,2]] },
+  '砦': { n: 2, v: 5, moves: [[0,1,1],[1,0,1],[-1,0,1],[1,-1,1],[-1,-1,1]] },
+  '兵': { n: 4, v: 3, moves: [[0,1,1],[0,-1,1]] },
+  '砲': { n: 1, v: 8, moves: [[1,0,1],[-1,0,1],[0,-1,1]], jumps: [[0,3]] },
+  '弓': { n: 2, v: 8, moves: [[0,-1,1]], jumps: [[-1,2],[0,2],[1,2]] },
+  '筒': { n: 1, v: 7, moves: [[1,-1,1],[-1,-1,1]], jumps: [[0,2]] },
+  '謀': { n: 1, v: 6, moves: [[1,1,1],[-1,1,1],[0,-1,1]] },
+};
+const TYPES = Object.keys(PIECES);
+const MAX_TIER = 3;
+
+// board: 81マス、各マスは駒の配列（下から上）。駒 = {t: 種類, p: 0白/1黒}
+let board, hands, turn, phase, draftDone, selected, selectedHand, legalCache, gameOver, cpuPlayer;
+
+const idx = (x, y) => y * 9 + x;
+const inBoard = (x, y) => x >= 0 && x < 9 && y >= 0 && y < 9;
+const top = i => board[i][board[i].length - 1];
+const fwd = p => p === 0 ? -1 : 1; // 白は下から上へ
+
+function cloneState() {
+  return {
+    board: board.map(c => c.map(pc => ({ ...pc }))),
+    hands: [ [...hands[0]], [...hands[1]] ],
+  };
+}
+function withState(state, fn) {
+  const savedBoard = board, savedHands = hands;
+  board = state.board; hands = state.hands;
+  const r = fn();
+  board = savedBoard; hands = savedHands;
+  return r;
+}
+
+// 駒が移動できるマス一覧（着地可否は含まない、経路の遮断は含む）
+function reachable(i) {
+  const tower = board[i];
+  const piece = top(i);
+  const tier = tower.length;
+  const x = i % 9, y = (i / 9) | 0;
+  const f = fwd(piece.p);
+  const out = new Set();
+  for (const [dx, dy, range] of PIECES[piece.t].moves) {
+    const maxStep = range >= 9 ? 8 : range + tier - 1;
+    for (let s = 1; s <= maxStep; s++) {
+      const cx = x + dx * s, cy = y + f * dy * s;
+      if (!inBoard(cx, cy)) break;
+      out.add(idx(cx, cy));
+      if (board[idx(cx, cy)].length > 0) break; // 駒で止まる
+    }
+  }
+  for (const [dx, dy] of PIECES[piece.t].jumps || []) {
+    for (let extra = 0; extra < tier; extra++) {
+      const cx = x + dx, cy = y + f * (dy + extra);
+      if (!inBoard(cx, cy)) continue;
+      // 飛び越える塔が自分の段より高いと遮られる（弓は斜めの線上の塔を見る）
+      let blocked = false;
+      const steps = dy + extra;
+      for (let s = 1; s < steps; s++) {
+        const bx = x + Math.round(dx * s / steps), by = y + f * s;
+        if (inBoard(bx, by) && board[idx(bx, by)].length > tier) blocked = true;
+      }
+      if (!blocked) out.add(idx(cx, cy));
+    }
+  }
+  return [...out];
+}
+
+// 着地の種類: 'move' 空き / 'stack' ツケ / 'capture' 取る / null 不可
+function landingKinds(from, to) {
+  const piece = top(from);
+  const target = board[to];
+  if (target.length === 0) return ['move'];
+  const tier = board[from].length;
+  if (tier < target.length) return [];
+  const targetTop = top(to);
+  if (targetTop.p === piece.p) {
+    if (targetTop.t === '帥' || target.length >= MAX_TIER) return [];
+    return ['stack'];
+  }
+  const kinds = ['capture'];
+  if (targetTop.t !== '帥' && target.length < MAX_TIER) kinds.push('stack');
+  return kinds;
+}
+
+function applyMove(state, move) {
+  return withState(state, () => {
+    const ns = cloneState();
+    withState(ns, () => {
+      if (move.kind === 'drop') {
+        const hi = hands[move.p].indexOf(move.t);
+        hands[move.p].splice(hi, 1);
+        board[move.to].push({ t: move.t, p: move.p });
+      } else {
+        const piece = board[move.from].pop();
+        if (move.action === 'capture') {
+          board[move.to] = board[move.to].filter(pc => pc.p === piece.p);
+        }
+        board[move.to].push(piece);
+        // 謀の寝返り: ツケた塔の相手駒すべてと同種の持ち駒を交換できる場合のみ
+        if (piece.t === '謀' && move.action === 'stack') {
+          const enemies = board[move.to].filter(pc => pc.p !== piece.p);
+          const handCopy = [...hands[piece.p]];
+          let ok = enemies.length > 0;
+          for (const e of enemies) {
+            const hi = handCopy.indexOf(e.t);
+            if (hi < 0) { ok = false; break; }
+            handCopy.splice(hi, 1);
+          }
+          if (ok) {
+            hands[piece.p] = handCopy;
+            board[move.to] = board[move.to].map(pc =>
+              pc.p !== piece.p ? { t: pc.t, p: piece.p } : pc);
+          }
+        }
+      }
+    });
+    return ns;
+  });
+}
+
+function marshalIndex(state, p) {
+  return withState(state, () => {
+    for (let i = 0; i < 81; i++)
+      if (board[i].some(pc => pc.t === '帥' && pc.p === p)) return i;
+    return -1;
+  });
+}
+
+function marshalCapturable(state, p) {
+  // 相手の手番で帥を取れるか
+  return withState(state, () => {
+    const mi = marshalIndex(state, p);
+    if (mi < 0) return true;
+    for (let i = 0; i < 81; i++) {
+      if (board[i].length === 0 || top(i).p === p) continue;
+      if (reachable(i).includes(mi) && landingKinds(i, mi).includes('capture')) return true;
+    }
+    return false;
+  });
+}
+
+function genMoves(state, p) {
+  return withState(state, () => {
+    const moves = [];
+    for (let i = 0; i < 81; i++) {
+      if (board[i].length === 0 || top(i).p !== p) continue;
+      for (const to of reachable(i))
+        for (const action of landingKinds(i, to))
+          moves.push({ kind: 'move', p, from: i, to, action });
+    }
+    // 新: 自分の最前線の駒の段まで
+    let frontRow = p === 0 ? 8 : 0;
+    for (let i = 0; i < 81; i++) {
+      if (board[i].length && top(i).p === p) {
+        const y = (i / 9) | 0;
+        frontRow = p === 0 ? Math.min(frontRow, y) : Math.max(frontRow, y);
+      }
+    }
+    for (const t of new Set(hands[p])) {
+      for (let i = 0; i < 81; i++) {
+        const y = (i / 9) | 0;
+        if (p === 0 ? y < frontRow : y > frontRow) continue;
+        const target = board[i];
+        if (target.length === 0) moves.push({ kind: 'drop', p, t, to: i });
+        else if (top(i).p === p && top(i).t !== '帥' && target.length < MAX_TIER)
+          moves.push({ kind: 'drop', p, t, to: i });
+      }
+    }
+    return moves;
+  });
+}
+
+function legalMoves(state, p) {
+  // 自分の帥が取られる手は除く（詰み判定に使う）
+  return genMoves(state, p).filter(m => {
+    const ns = applyMove(state, m);
+    if (marshalIndex(ns, p) < 0) return false;
+    return !marshalCapturable(ns, p);
+  });
+}
+
+function evaluate(state, p) {
+  return withState(state, () => {
+    let score = 0;
+    for (let i = 0; i < 81; i++)
+      for (const pc of board[i])
+        score += (pc.p === p ? 1 : -1) * PIECES[pc.t].v;
+    score += hands[p].length * 2 - hands[1 - p].length * 2;
+    return score;
+  });
+}
+
+function cpuChoose() {
+  const state = { board, hands };
+  const moves = legalMoves(state, cpuPlayer);
+  if (moves.length === 0) return null;
+  let best = -Infinity, bestMoves = [];
+  for (const m of moves) {
+    const ns = applyMove(state, m);
+    let val = evaluate(ns, cpuPlayer) + Math.random() * 1.5;
+    // 相手の最善の取り返しをざっくり見る
+    const replies = genMoves(ns, 1 - cpuPlayer)
+      .filter(r => r.action === 'capture');
+    let worst = 0;
+    for (const r of replies) {
+      const gain = evaluate(ns, 1 - cpuPlayer) - evaluate(applyMove(ns, r), 1 - cpuPlayer);
+      worst = Math.min(worst, gain);
+    }
+    val += worst * 0.7;
+    if (val > best) { best = val; bestMoves = [m]; }
+    else if (val === best) bestMoves.push(m);
+  }
+  return bestMoves[Math.random() * bestMoves.length | 0];
+}
+
+</script>
+<script>
+function setStatus(t) { document.getElementById('status').textContent = t; }
+
+function render() {
+  const el = document.getElementById('board');
+  el.innerHTML = '';
+  const moveTargets = new Map();
+  if (selected >= 0 && (phase === 'play' || phase === 'lesson'))
+    for (const to of reachable(selected))
+      if (landingKinds(selected, to).length) moveTargets.set(to, true);
+  for (let i = 0; i < 81; i++) {
+    const y = (i / 9) | 0;
+    const cell = document.createElement('div');
+    cell.className = 'cell'
+      + (y >= 6 ? ' territory0' : y <= 2 ? ' territory1' : '')
+      + (i === selected ? ' selected' : '')
+      + (moveTargets.has(i) ? ' move' : '');
+    if (board[i].length) {
+      const piece = top(i);
+      const div = document.createElement('div');
+      div.className = 'piece ' + (piece.p === 0 ? 'white' : 'black')
+        + (piece.p === 1 ? ' enemyTop' : '');
+      const stackText = board[i].map(pc => pc.t).join('・');
+      div.innerHTML = `<span class="kanji">${piece.t}</span>`
+        + (board[i].length > 1 ? `<span class="stack">${stackText}</span>` : '');
+      cell.appendChild(div);
+    }
+    cell.onclick = () => onCell(i);
+    el.appendChild(cell);
+  }
+  for (const p of [0, 1]) {
+    const row = document.getElementById('hand' + p);
+    row.innerHTML = (p === 0 ? '白の持ち駒：' : '黒の持ち駒：');
+    const counts = {};
+    for (const t of hands[p]) counts[t] = (counts[t] || 0) + 1;
+    for (const t of TYPES) {
+      if (!counts[t]) continue;
+      const b = document.createElement('button');
+      b.className = 'hand' + (selectedHand === t && turn === p ? ' selected' : '');
+      b.textContent = `${t}×${counts[t]}`;
+      b.onclick = () => onHand(p, t);
+      row.appendChild(b);
+    }
+    if (hands[p].length === 0) row.innerHTML += 'なし';
+  }
+  document.getElementById('doneBtn').style.display = phase === 'draft' ? '' : 'none';
+}
+
+function currentState() { return { board, hands }; }
+
+function endTurn() {
+  selected = -1; selectedHand = null;
+  document.getElementById('choice').innerHTML = '';
+  turn = 1 - turn;
+  // 詰み判定
+  if (legalMoves(currentState(), turn).length === 0) {
+    gameOver = true;
+    setStatus(`${turn === 0 ? '白' : '黒'}は詰み。${turn === 0 ? '黒' : '白'}の勝ち`);
+    render();
+    return;
+  }
+  setStatus(`${turn === 0 ? '白' : '黒'}の番です`);
+  render();
+  if (cpuPlayer === turn && !gameOver) setTimeout(cpuTurn, 350);
+}
+
+function cpuTurn() {
+  if (gameOver) return;
+  const m = cpuChoose();
+  if (!m) { endTurn(); return; }
+  const ns = applyMove(currentState(), m);
+  board = ns.board; hands = ns.hands;
+  if (marshalIndex(currentState(), 1 - cpuPlayer) < 0) {
+    gameOver = true;
+    setStatus(`帥を取られた。${cpuPlayer === 0 ? '白' : '黒'}の勝ち`);
+    render();
+    return;
+  }
+  endTurn();
+}
+
+function doMove(move) {
+  const ns = applyMove(currentState(), move);
+  board = ns.board; hands = ns.hands;
+  if (marshalIndex(currentState(), 1 - move.p) < 0) {
+    gameOver = true;
+    setStatus(`帥を取った。${move.p === 0 ? '白' : '黒'}の勝ち`);
+    render();
+    return;
+  }
+  endTurn();
+}
+
+function onHand(p, t) {
+  if (phase === 'lesson') {
+    if (p !== 0) return;
+    selectedHand = selectedHand === t ? null : t;
+    selected = -1;
+    setStatus(selectedHand ? `${t}を置く場所をタップ` : '白の番です');
+    render();
+    return;
+  }
+  if (gameOver || p !== turn || cpuPlayer === turn) return;
+  if (phase === 'draft') {
+    selectedHand = selectedHand === t ? null : t;
+    setStatus(`${t}を置く場所（自陣3段以内）をタップ`);
+    render();
+    return;
+  }
+  selectedHand = selectedHand === t ? null : t;
+  selected = -1;
+  setStatus(selectedHand ? `${t}（新）を置く場所をタップ` : `${turn === 0 ? '白' : '黒'}の番です`);
+  render();
+}
+
+function onCell(i) {
+  if (phase === 'lesson') { lessonOnCell(i); return; }
+  if (gameOver || cpuPlayer === turn) return;
+  if (phase === 'draft') { draftPlace(i); return; }
+  if (selectedHand) {
+    const move = genMoves(currentState(), turn)
+      .find(m => m.kind === 'drop' && m.t === selectedHand && m.to === i);
+    if (move) { doMove(move); return; }
+    setStatus('そこには置けません（最前線の駒より前には出せません）');
+    return;
+  }
+  if (selected >= 0 && i !== selected) {
+    const kinds = landingKinds(selected, i);
+    if (reachable(selected).includes(i) && kinds.length) {
+      if (kinds.length === 1) {
+        doMove({ kind: 'move', p: turn, from: selected, to: i, action: kinds[0] });
+      } else {
+        const choice = document.getElementById('choice');
+        choice.innerHTML = '';
+        for (const action of kinds) {
+          const b = document.createElement('button');
+          b.textContent = action === 'capture' ? '取る' : 'ツケる';
+          b.onclick = () => doMove({ kind: 'move', p: turn, from: selected, to: i, action });
+          choice.appendChild(b);
+        }
+        setStatus('取るか、ツケるか選んでください');
+      }
+      return;
+    }
+  }
+  if (board[i].length && top(i).p === turn) {
+    selected = selected === i ? -1 : i;
+    document.getElementById('choice').innerHTML = '';
+    render();
+  }
+}
+
+function lessonOnCell(i) {
+  if (selectedHand) {
+    lessonTryMove({ kind: 'drop', p: 0, t: selectedHand, to: i });
+    return;
+  }
+  if (selected >= 0 && i !== selected) {
+    const kinds = landingKinds(selected, i);
+    if (reachable(selected).includes(i) && kinds.length) {
+      if (kinds.length === 1) {
+        lessonTryMove({ kind: 'move', p: 0, from: selected, to: i, action: kinds[0] });
+      } else {
+        const choice = document.getElementById('choice');
+        choice.innerHTML = '';
+        for (const action of kinds) {
+          const b = document.createElement('button');
+          b.textContent = action === 'capture' ? '取る' : 'ツケる';
+          b.onclick = () =>
+            lessonTryMove({ kind: 'move', p: 0, from: selected, to: i, action });
+          choice.appendChild(b);
+        }
+        setStatus('取るか、ツケるか選んでください');
+      }
+      return;
+    }
+    setStatus('そこへは動けません。' + LESSONS[lessonIndex].hint);
+    return;
+  }
+  if (board[i].length && top(i).p === 0) {
+    selected = selected === i ? -1 : i;
+    document.getElementById('choice').innerHTML = '';
+    render();
+  }
+}
+
+function draftPlace(i) {
+  const y = (i / 9) | 0;
+  const inTerritory = turn === 0 ? y >= 6 : y <= 2;
+  if (!selectedHand) { setStatus('置く駒を持ち駒から選んでください'); return; }
+  if (!inTerritory) { setStatus('自陣3段以内に置いてください'); return; }
+  const target = board[i];
+  if (target.length >= MAX_TIER) { setStatus('3段までしか重ねられません'); return; }
+  if (target.length && top(i).t === '帥') { setStatus('帥の上には置けません'); return; }
+  if (target.length && top(i).p !== turn) { setStatus('相手の駒の上には置けません'); return; }
+  const hi = hands[turn].indexOf(selectedHand);
+  hands[turn].splice(hi, 1);
+  board[i].push({ t: selectedHand, p: turn });
+  selectedHand = null;
+  draftAdvance();
+}
+
+function draftAdvance() {
+  // CPUはおまかせ配置済みとして扱う。ローカルは交互に置く。
+  if (cpuPlayer !== null) {
+    if (draftDone[turn]) { startPlay(); return; }
+    setStatus('配置を続けるか、「済み」で対局開始');
+    render();
+    return;
+  }
+  turn = 1 - turn;
+  if (draftDone[0] && draftDone[1]) { startPlay(); return; }
+  if (draftDone[turn]) turn = 1 - turn;
+  setStatus(`${turn === 0 ? '白' : '黒'}の配置（帥から置くのが正式ルール）`);
+  render();
+}
+
+function startPlay() {
+  phase = 'play';
+  turn = 0;
+  selected = -1; selectedHand = null;
+  if (legalMoves(currentState(), turn).length === 0) {
+    gameOver = true;
+    setStatus('白は詰み。黒の勝ち');
+    render();
+    return;
+  }
+  setStatus('対局開始。白の番です');
+  render();
+  if (cpuPlayer === turn) setTimeout(cpuTurn, 350);
+}
+
+function presetFormation(p) {
+  // 自陣3段に20駒、5駒を持ち駒に残す
+  const rows = p === 0 ? [8, 7, 6] : [0, 1, 2];
+  const layout = [
+    ['砦','忍','侍','小','帥','小','侍','忍','砦'],
+    ['兵','槍','馬','弓','大','中','馬','槍','兵'],
+    [null,'兵','槍',null,'兵',null,'槍','兵',null],
+  ];
+  layout.forEach((row, r) => row.forEach((t, x) => {
+    if (!t) return;
+    board[idx(x, rows[r])].push({ t, p });
+    hands[p].splice(hands[p].indexOf(t), 1);
+  }));
+}
+
+function startGame() {
+  board = Array.from({ length: 81 }, () => []);
+  hands = [0, 1].map(() => TYPES.flatMap(t => Array(PIECES[t].n).fill(t)));
+  turn = 0; phase = 'play'; draftDone = [false, false];
+  selected = -1; selectedHand = null; gameOver = false;
+  const mode = document.getElementById('mode').value;
+  cpuPlayer = mode === 'cpu' ? 1 : mode === 'cpuBlack' ? 0 : null;
+  const setup = document.getElementById('setupMode').value;
+  if (setup === 'preset') {
+    presetFormation(0); presetFormation(1);
+    startPlay();
+  } else {
+    phase = 'draft';
+    if (cpuPlayer !== null) {
+      presetFormation(cpuPlayer);
+      draftDone[cpuPlayer] = true;
+      turn = 1 - cpuPlayer;
+      setStatus('配置ドラフト：持ち駒から選んで自陣に置く。「済み」で開始');
+    } else {
+      setStatus('配置ドラフト：白から交互に配置');
+    }
+    render();
+  }
+}
+
+document.getElementById('startBtn').onclick = startGame;
+document.getElementById('doneBtn').onclick = () => {
+  if (phase !== 'draft') return;
+  if (!board.some(c => c.some(pc => pc.t === '帥' && pc.p === turn))) {
+    setStatus('帥を置いてから済みにしてください');
+    return;
+  }
+  draftDone[turn] = true;
+  draftAdvance();
+};
+document.getElementById('resignBtn').onclick = () => {
+  if (gameOver) return;
+  gameOver = true;
+  setStatus(`${turn === 0 ? '白' : '黒'}の投了。${turn === 0 ? '黒' : '白'}の勝ち`);
+  render();
+};
+
+</script>
+<script>
+// ---- チュートリアル ----
+const PIECE_TEXT = {
+  '帥': '帥（スイ）×1：全方向に1マス。取られたら負け。',
+  '大': '大（タイショウ）×1：縦横はどこまでも、斜めは1マス。',
+  '中': '中（チュウジョウ）×1：斜めはどこまでも、縦横は1マス。',
+  '小': '小（ショウショウ）×2：前・前斜め・横・後ろに1マス（将棋の金将）。',
+  '侍': '侍（サムライ）×2：前・前斜め・後ろに1マス。',
+  '槍': '槍（ヤリ）×3：前に2マス、前斜めと後ろに1マス。',
+  '馬': '馬（キバ）×2：前後に2マス、横に1マス。',
+  '忍': '忍（シノビ）×2：斜めに2マス。',
+  '砦': '砦（トリデ）×2：前・横・後ろ斜めに1マス。守り向き。',
+  '兵': '兵（ヒョウ）×4：前後に1マス。',
+  '砲': '砲（オオヅツ）×1：前方3マス目へ飛び越えて着地。横と後ろは1マス。',
+  '弓': '弓（ユミ）×2：前方2マス目の3マスへ飛び越えて着地。後ろは1マス。',
+  '筒': '筒（ツツ）×1：前方2マス目へ飛び越えて着地。後ろ斜めは1マス。',
+  '謀': '謀（ボウショウ）×1：前斜めと後ろに1マス。ツケると寝返りの能力を持つ。',
+};
+let tutPiece = '槍', tutTier = 1;
+function renderTutorial() {
+  const btns = document.getElementById('tutPieces');
+  btns.innerHTML = '';
+  for (const t of TYPES) {
+    const b = document.createElement('button');
+    b.className = 'hand' + (t === tutPiece ? ' selected' : '');
+    b.textContent = t;
+    b.onclick = () => { tutPiece = t; renderTutorial(); };
+    btns.appendChild(b);
+  }
+  // 空盤面の中央に駒を置いて到達範囲を計算する
+  const savedBoard = board, savedHands = hands;
+  board = Array.from({ length: 81 }, () => []);
+  hands = [[], []];
+  for (let k = 1; k < tutTier; k++) board[40].push({ t: '兵', p: 0 });
+  board[40].push({ t: tutPiece, p: 0 });
+  const reach = new Set(reachable(40));
+  board = savedBoard; hands = savedHands;
+  const mini = document.getElementById('miniBoard');
+  mini.innerHTML = '';
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'miniCell' + (i === 40 ? ' center' : reach.has(i) ? ' reach' : '');
+    if (i === 40) cell.textContent = tutPiece;
+    mini.appendChild(cell);
+  }
+  document.getElementById('tutPieceText').textContent =
+    PIECE_TEXT[tutPiece] + `（${tutTier}段の移動先を表示中）`;
+}
+document.querySelectorAll('#tutorial [data-tier]').forEach(b => {
+  b.onclick = () => { tutTier = parseInt(b.dataset.tier, 10); renderTutorial(); };
+});
+document.getElementById('tutBtn').onclick = () => {
+  const tut = document.getElementById('tutorial');
+  const open = tut.style.display !== 'block';
+  tut.style.display = open ? 'block' : 'none';
+  if (open) renderTutorial();
+};
+
+</script>
+<script>
+// ---- 対話型チュートリアル ----
+const LESSONS = [
+  { title: 'レッスン1：駒を動かす',
+    text: '白の槍（中央）をタップすると、動ける場所に赤丸が出ます。前へ2マス進めてみましょう。',
+    hint: '槍は前に2マス、前斜めと後ろに1マス動けます。',
+    setup: b => { b[40].push({t:'槍',p:0}); },
+    steps: [{ from: 40, to: 22 }] },
+  { title: 'レッスン2：取る',
+    text: '白の侍の前に黒の兵がいます。侍をタップして、兵のマスへ動かし「取る」を選んでみましょう。取った駒は盤に戻りません。',
+    hint: '相手の駒のマスでは「取る」か「ツケる」かを選べます。',
+    setup: b => { b[40].push({t:'侍',p:0}); b[31].push({t:'兵',p:1}); },
+    steps: [{ from: 40, to: 31, action: 'capture' }] },
+  { title: 'レッスン3：ツケる（重ねる）',
+    text: 'まず下の兵を、上の兵の上に重ねてみましょう。2段になると移動範囲が広がります。',
+    hint: '自分の駒のマスへ動くとツケられます。',
+    setup: b => { b[40].push({t:'兵',p:0}); b[31].push({t:'兵',p:0}); },
+    steps: [{ from: 40, to: 31, action: 'stack' },
+            { from: 31, to: 13, text: '2段の兵は前後に2マス動けます。前へ2マス進めてみましょう。' }] },
+  { title: 'レッスン4：高い塔は取れない',
+    text: '黒の塔は2段あります。1段の兵では取れません。まず後ろの兵を重ねて2段にしてから、塔を取ってみましょう。',
+    hint: '自分の段が相手の塔の高さ以上でないと、取ることもツケることもできません。',
+    setup: b => { b[40].push({t:'兵',p:0}); b[49].push({t:'兵',p:0});
+                  b[31].push({t:'兵',p:1}); b[31].push({t:'侍',p:1}); },
+    steps: [{ from: 49, to: 40, action: 'stack' },
+            { from: 40, to: 31, action: 'capture',
+              text: '2段になったので塔を取れます。取ると塔の中の黒駒は全部消えます。' }] },
+  { title: 'レッスン5：新（持ち駒を出す）',
+    text: '持ち駒の弓をタップして、盤の空きマスへ置いてみましょう。出せるのは自分の最前線の駒の段までです。',
+    hint: '白の最前線は槍のいる段です。それより前（上）には出せません。',
+    setup: (b, h) => { b[31].push({t:'槍',p:0}); h[0].push('弓'); },
+    steps: [{ kind: 'drop', t: '弓', to: 40 }] },
+  { title: 'レッスン6：特殊駒は飛び越える',
+    text: '弓の前に黒の兵がいますが、弓は飛び越えて前方2マス目へ着地できます。',
+    hint: '砲・弓・筒は前へ飛び越えます。ただし自分の段より高い塔は飛び越えられません。',
+    setup: b => { b[40].push({t:'弓',p:0}); b[31].push({t:'兵',p:1}); },
+    steps: [{ from: 40, to: 22 }] },
+  { title: 'レッスン7：謀の寝返り',
+    text: '謀を黒の兵の上にツケてみましょう。持ち駒に同種の兵があるので、黒の兵が自分の駒に寝返ります。',
+    hint: '謀は、塔の中の相手駒すべてと同種の持ち駒があるときだけ寝返らせられます。',
+    setup: (b, h) => { b[40].push({t:'謀',p:0}); b[31].push({t:'兵',p:1}); h[0].push('兵'); },
+    steps: [{ from: 40, to: 31, action: 'stack' }] },
+  { title: 'レッスン8：帥を取る',
+    text: '大は縦横どこまでも動けます。同じ列の黒の帥を取って、対局を終わらせてみましょう。',
+    hint: '帥を取るか、相手に帥を守る手がなくなれば（詰み）勝ちです。',
+    setup: b => { b[40].push({t:'大',p:0}); b[4].push({t:'帥',p:1}); },
+    steps: [{ from: 40, to: 4, action: 'capture' }] },
+];
+let lessonIndex = -1, lessonStep = 0;
+
+function startLesson(i) {
+  lessonIndex = i; lessonStep = 0;
+  phase = 'lesson'; cpuPlayer = null; turn = 0; gameOver = false;
+  selected = -1; selectedHand = null;
+  board = Array.from({ length: 81 }, () => []);
+  hands = [[], []];
+  board[76].push({ t: '帥', p: 0 });
+  if (i !== 7) board[4].push({ t: '帥', p: 1 });
+  LESSONS[i].setup(board, hands);
+  document.getElementById('lesson').style.display = 'block';
+  document.getElementById('lessonTitle').textContent =
+    `${LESSONS[i].title}（${i + 1} / ${LESSONS.length}）`;
+  document.getElementById('lessonText').textContent = LESSONS[i].text;
+  document.getElementById('lessonNext').style.display = 'none';
+  document.getElementById('choice').innerHTML = '';
+  setStatus('白の番です');
+  render();
+  document.getElementById('lesson').scrollIntoView({ block: 'start' });
+}
+
+function lessonExpected() { return LESSONS[lessonIndex].steps[lessonStep]; }
+
+function lessonTryMove(move) {
+  const exp = lessonExpected();
+  const match = exp.kind === 'drop'
+    ? move.kind === 'drop' && move.t === exp.t && move.to === exp.to
+    : move.kind === 'move' && move.from === exp.from && move.to === exp.to
+      && (!exp.action || move.action === exp.action);
+  if (!match) {
+    setStatus('その手ではありません。' + LESSONS[lessonIndex].hint);
+    selected = -1; selectedHand = null;
+    document.getElementById('choice').innerHTML = '';
+    render();
+    return;
+  }
+  const ns = applyMove(currentState(), move);
+  board = ns.board; hands = ns.hands;
+  selected = -1; selectedHand = null;
+  document.getElementById('choice').innerHTML = '';
+  lessonStep++;
+  if (lessonStep < LESSONS[lessonIndex].steps.length) {
+    const next = LESSONS[lessonIndex].steps[lessonStep];
+    if (next.text) document.getElementById('lessonText').textContent = next.text;
+    setStatus('できました。続けてください');
+  } else {
+    setStatus('レッスン完了！');
+    const nextBtn = document.getElementById('lessonNext');
+    nextBtn.textContent = lessonIndex + 1 < LESSONS.length
+      ? '次のレッスンへ' : 'チュートリアル完了・対局へ';
+    nextBtn.style.display = '';
+  }
+  render();
+}
+
+document.getElementById('lessonBtn').onclick = () => startLesson(0);
+document.getElementById('lessonHint').onclick = () => {
+  if (lessonIndex >= 0) setStatus(LESSONS[lessonIndex].hint);
+};
+document.getElementById('lessonNext').onclick = () => {
+  if (lessonIndex + 1 < LESSONS.length) startLesson(lessonIndex + 1);
+  else {
+    document.getElementById('lesson').style.display = 'none';
+    lessonIndex = -1;
+    startGame();
+  }
+};
+document.getElementById('lessonExit').onclick = () => {
+  document.getElementById('lesson').style.display = 'none';
+  lessonIndex = -1;
+  startGame();
+};
+
+startGame();
+</script>
+</body>
+</html>
