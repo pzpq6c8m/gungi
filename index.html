@@ -347,6 +347,7 @@ function cpuChoose() {
 </script>
 <script>
 function setStatus(t) { document.getElementById('status').textContent = t; }
+setStatus('読み込み中…（盤面準備）');
 
 function render() {
   const el = document.getElementById('board');
@@ -565,6 +566,7 @@ function draftAdvance() {
 function startPlay() {
   phase = 'play';
   turn = 0;
+  setStatus('読み込み中…（合法手計算）');
   selected = -1; selectedHand = null;
   if (legalMoves(currentState(), turn).length === 0) {
     gameOver = true;
@@ -816,6 +818,7 @@ document.getElementById('lessonExit').onclick = () => {
   startGame();
 };
 
+setStatus('読み込み中…（開始）');
 startGame();
 </script>
 </body>
