@@ -146,7 +146,7 @@ let board, hands, turn, phase, draftDone, selected, selectedHand, legalCache, ga
 
 const idx = (x, y) => y * 9 + x;
 const inBoard = (x, y) => x >= 0 && x < 9 && y >= 0 && y < 9;
-const top = i => board[i][board[i].length - 1];
+const topPiece = i => board[i][board[i].length - 1];
 const fwd = p => p === 0 ? -1 : 1; // 白は下から上へ
 
 function cloneState() {
@@ -166,7 +166,7 @@ function withState(state, fn) {
 // 駒が移動できるマス一覧（着地可否は含まない、経路の遮断は含む）
 function reachable(i) {
   const tower = board[i];
-  const piece = top(i);
+  const piece = topPiece(i);
   const tier = tower.length;
   const x = i % 9, y = (i / 9) | 0;
   const f = fwd(piece.p);
@@ -199,12 +199,12 @@ function reachable(i) {
 
 // 着地の種類: 'move' 空き / 'stack' ツケ / 'capture' 取る / null 不可
 function landingKinds(from, to) {
-  const piece = top(from);
+  const piece = topPiece(from);
   const target = board[to];
   if (target.length === 0) return ['move'];
   const tier = board[from].length;
   if (tier < target.length) return [];
-  const targetTop = top(to);
+  const targetTop = topPiece(to);
   if (targetTop.p === piece.p) {
     if (targetTop.t === '帥' || target.length >= MAX_TIER) return [];
     return ['stack'];
@@ -264,7 +264,7 @@ function marshalCapturable(state, p) {
     const mi = marshalIndex(state, p);
     if (mi < 0) return true;
     for (let i = 0; i < 81; i++) {
-      if (board[i].length === 0 || top(i).p === p) continue;
+      if (board[i].length === 0 || topPiece(i).p === p) continue;
       if (reachable(i).includes(mi) && landingKinds(i, mi).includes('capture')) return true;
     }
     return false;
@@ -275,7 +275,7 @@ function genMoves(state, p) {
   return withState(state, () => {
     const moves = [];
     for (let i = 0; i < 81; i++) {
-      if (board[i].length === 0 || top(i).p !== p) continue;
+      if (board[i].length === 0 || topPiece(i).p !== p) continue;
       for (const to of reachable(i))
         for (const action of landingKinds(i, to))
           moves.push({ kind: 'move', p, from: i, to, action });
@@ -283,7 +283,7 @@ function genMoves(state, p) {
     // 新: 自分の最前線の駒の段まで
     let frontRow = p === 0 ? 8 : 0;
     for (let i = 0; i < 81; i++) {
-      if (board[i].length && top(i).p === p) {
+      if (board[i].length && topPiece(i).p === p) {
         const y = (i / 9) | 0;
         frontRow = p === 0 ? Math.min(frontRow, y) : Math.max(frontRow, y);
       }
@@ -294,7 +294,7 @@ function genMoves(state, p) {
         if (p === 0 ? y < frontRow : y > frontRow) continue;
         const target = board[i];
         if (target.length === 0) moves.push({ kind: 'drop', p, t, to: i });
-        else if (top(i).p === p && top(i).t !== '帥' && target.length < MAX_TIER)
+        else if (topPiece(i).p === p && topPiece(i).t !== '帥' && target.length < MAX_TIER)
           moves.push({ kind: 'drop', p, t, to: i });
       }
     }
@@ -364,7 +364,7 @@ function render() {
       + (i === selected ? ' selected' : '')
       + (moveTargets.has(i) ? ' move' : '');
     if (board[i].length) {
-      const piece = top(i);
+      const piece = topPiece(i);
       const div = document.createElement('div');
       div.className = 'piece ' + (piece.p === 0 ? 'white' : 'black')
         + (piece.p === 1 ? ' enemyTop' : '');
@@ -491,7 +491,7 @@ function onCell(i) {
       return;
     }
   }
-  if (board[i].length && top(i).p === turn) {
+  if (board[i].length && topPiece(i).p === turn) {
     selected = selected === i ? -1 : i;
     document.getElementById('choice').innerHTML = '';
     render();
@@ -525,7 +525,7 @@ function lessonOnCell(i) {
     setStatus('そこへは動けません。' + LESSONS[lessonIndex].hint);
     return;
   }
-  if (board[i].length && top(i).p === 0) {
+  if (board[i].length && topPiece(i).p === 0) {
     selected = selected === i ? -1 : i;
     document.getElementById('choice').innerHTML = '';
     render();
@@ -539,8 +539,8 @@ function draftPlace(i) {
   if (!inTerritory) { setStatus('自陣3段以内に置いてください'); return; }
   const target = board[i];
   if (target.length >= MAX_TIER) { setStatus('3段までしか重ねられません'); return; }
-  if (target.length && top(i).t === '帥') { setStatus('帥の上には置けません'); return; }
-  if (target.length && top(i).p !== turn) { setStatus('相手の駒の上には置けません'); return; }
+  if (target.length && topPiece(i).t === '帥') { setStatus('帥の上には置けません'); return; }
+  if (target.length && topPiece(i).p !== turn) { setStatus('相手の駒の上には置けません'); return; }
   const hi = hands[turn].indexOf(selectedHand);
   hands[turn].splice(hi, 1);
   board[i].push({ t: selectedHand, p: turn });
